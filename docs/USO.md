@@ -25,10 +25,23 @@ originales**.
 
 ## Pase de diapositivas (fondos estáticos)
 
-Puedes rotar automáticamente varias imágenes con un fundido suave:
+Puedes rotar automáticamente varias imágenes con un fundido suave. Hay dos
+formas de hacerlo:
 
-1. **Ctrl+clic** en las imágenes de la biblioteca para marcarlas (aparece un
-   ✓ azul), o pulsa «Pase de diapositivas…» en la barra superior.
+**Desde el panel derecho (rápido)**
+
+1. Haz clic en una imagen estática de la biblioteca.
+2. En el panel derecho pulsa **«Activar multifondo»**; se despliegan la
+   **duración de cada fondo** y el **fundido**.
+3. Si quieres más imágenes, **Ctrl+clic** en otras tarjetas (aparece un ✓
+   azul); el panel muestra cuántas hay en el pase.
+4. Pulsa **«Iniciar pase»**. Con «Por fondo…» abres el diálogo para dar una
+   duración distinta a cada imagen.
+
+**Desde el diálogo completo**
+
+1. **Ctrl+clic** en las imágenes de la biblioteca para marcarlas, o pulsa
+   «Pase de diapositivas…» en la barra superior.
 2. En el diálogo:
    - «Añadir de la biblioteca…» o «Añadir archivos…» para elegir los fondos.
    - Ajusta la **duración de cada fondo** en su fila (o usa «Aplicar a todos»).

@@ -44,7 +44,7 @@ from app.ui.slideshow_dialog import SlideshowDialog
 log = logging.getLogger("wel")
 
 APP_NAME = "Wallpaper Engine Linux"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 
 class LogHandler(QObject, logging.Handler):
@@ -135,10 +135,13 @@ class MainWindow(QMainWindow):
             lambda text: self.log_view.appendPlainText(text))
         content.addWidget(self.library, 1)
 
-        self.details = DetailPanel()
+        self.details = DetailPanel(self.env["desktop"])
         self.details.set_screens(outputs.list_outputs())
         self.details.apply_requested.connect(self._on_detail_apply)
         self.details.favorite_toggled.connect(self._on_favorite_toggled)
+        self.details.slideshow_start_requested.connect(
+            self._start_slideshow_from_panel)
+        self.details.slideshow_config_requested.connect(self._open_slideshow)
         content.addWidget(self.details)
         layout.addLayout(content, 1)
 
@@ -166,6 +169,8 @@ class MainWindow(QMainWindow):
             current = f" · fondo activo: {self.current.title}"
         else:
             current = ""
+        self.details.set_slideshow_active(
+            self.slideshow.active, self.slideshow.count)
         self.statusBar().showMessage(
             f"{self.env['desktop_name']} ({self.env['session_type']}) · "
             f"animados: {'sí' if anim else 'no'}{current}", 0)
@@ -173,6 +178,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------- acciones
     def _on_selected(self, item: Wallpaper) -> None:
         self.details.set_item(item, self.userdata.is_favorite(item.id))
+        self.details.set_slideshow_selection(self.library.marked_items())
 
     def _on_favorite_toggled(self, item: Wallpaper) -> None:
         is_fav = self.userdata.toggle_favorite(item.id)
@@ -275,6 +281,7 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------- pase de diapositivas
     def _on_marked_changed(self, items: list) -> None:
+        self.details.set_slideshow_selection(items)
         count = len(items)
         if count:
             self.statusBar().showMessage(
@@ -300,6 +307,8 @@ class MainWindow(QMainWindow):
             preselected = marked
         elif self.current and self.current.kind == TYPE_IMAGE:
             preselected = [self.current]
+        elif self.details.item and self.details.item.kind == TYPE_IMAGE:
+            preselected = [self.details.item]
         else:
             # recuperar el último pase guardado, si sus archivos siguen ahí
             saved = (config_manager.load().get("slideshow") or {}).get("items") or []
@@ -331,6 +340,8 @@ class MainWindow(QMainWindow):
             return
 
         config_manager.set_value("slideshow", config)
+        self.details.set_slideshow_defaults(
+            config.get("default_duration", 30), config.get("fade_ms", 800))
         self.current = None
         self._update_status()
         message = f"Pase de diapositivas: {len(entries)} fondos"
@@ -338,6 +349,30 @@ class MainWindow(QMainWindow):
             message += " (en GNOME el cambio es directo)"
         self.statusBar().showMessage(
             message + " — cierra la aplicación para restaurar el original", 8000)
+
+    def _start_slideshow_from_panel(self, duration: int, fade_ms: int) -> None:
+        """Inicia el multifondo con la duración/fundido del panel derecho."""
+        marked = self.library.marked_items()
+        if marked:
+            items = marked
+        elif (self.details.item and self.details.item.kind == TYPE_IMAGE
+              and self.details.item.compatible):
+            items = [self.details.item]
+        else:
+            items = []
+        if not items:
+            QMessageBox.information(
+                self, "Multifondo",
+                "Selecciona una imagen o marca varias con Ctrl+clic en la "
+                "biblioteca para iniciar el pase.")
+            return
+        entries = [{"path": item.path, "title": item.title,
+                    "duration": duration} for item in items]
+        self._start_slideshow({
+            "items": entries,
+            "fade_ms": fade_ms,
+            "default_duration": duration,
+        })
 
     def _on_slideshow_tick(self, index: int, path: str) -> None:
         self._update_status()
@@ -625,6 +660,11 @@ QLabel#star {
 }
 QLabel#star:hover {
     font-size: 18px;
+}
+QLabel#activeSlideshow {
+    color: #3fb950;
+    font-size: 11px;
+    font-weight: bold;
 }
 QStatusBar {
     background-color: #0d1117;

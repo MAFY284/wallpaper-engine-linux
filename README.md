@@ -28,7 +28,7 @@ restauración automática del fondo original al cerrar.
 - ✅ Fase 6: Integración Ubuntu (.desktop, icono, instalador)
 - ✅ Fase 7: Pruebas y optimización
 - ✅ Fase 8: Autobuscador de Wallpaper Engine y versiones por distro (v1.1.0)
-- ✅ Fase 9: Pase de diapositivas con fundido (v1.2.0)
+- ✅ Fase 9: Pase de diapositivas con fundido (v1.2.1)
 
 ## Capturas de pantalla
 

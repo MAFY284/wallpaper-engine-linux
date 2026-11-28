@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QMovie, QPixmap
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
@@ -15,11 +15,15 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
     QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
+from app.config import manager as config_manager
 from app.library.models import TYPE_GIF, TYPE_IMAGE, TYPE_SCENE, TYPE_VIDEO, Wallpaper
 
 
@@ -42,20 +46,42 @@ class DetailPanel(QFrame):
 
     apply_requested = Signal(object, object, str)   # (item, screen, fit)
     favorite_toggled = Signal(object)
+    slideshow_start_requested = Signal(int, int)    # (duración, fundido ms)
+    slideshow_config_requested = Signal()           # abrir config. por fondo
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, desktop: str = "kde", parent=None) -> None:
         super().__init__(parent)
         self.setObjectName("detailPanel")
         self.setFixedWidth(320)
         self.item: Wallpaper | None = None
         self._movie: QMovie | None = None
         self._player: QMediaPlayer | None = None
+        self._slideshow_items: list[Wallpaper] = []
+        self._desktop = desktop
         self._build_ui()
         self._show_empty()
 
     # ---------------------------------------------------------- UI
     def _build_ui(self) -> None:
-        layout = QVBoxLayout(self)
+        # el panel es desplazable: al desplegar el multifondo el contenido
+        # supera la altura de la ventana y así todo sigue siendo accesible
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll = QScrollArea(self)
+        self.scroll.setObjectName("detailScroll")
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }")
+        content = QWidget()
+        content.setObjectName("detailContent")
+        content.setStyleSheet("background-color: transparent;")
+        self.scroll.setWidget(content)
+        outer.addWidget(self.scroll)
+
+        layout = QVBoxLayout(content)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(8)
 
@@ -67,8 +93,18 @@ class DetailPanel(QFrame):
         preview_layout.setContentsMargins(0, 0, 0, 0)
         self.preview_label = QLabel()
         self.preview_label.setAlignment(Qt.AlignCenter)
+        # el pixmap escalado no debe imponer su ancho como mínimo (bucle:
+        # el panel mide 320 px pero el pixmap se escala al propio panel)
+        self.preview_label.setMinimumSize(0, 0)
+        self.preview_label.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Ignored)
         self.video_widget = QVideoWidget()
         self.video_widget.setVisible(False)
+        # el vídeo no debe imponer un ancho mínimo al panel (QVideoWidget
+        # sugiere 640 px y rompería el diseño del panel de 320 px)
+        self.video_widget.setMinimumSize(0, 0)
+        self.video_widget.setSizePolicy(
+            QSizePolicy.Ignored, QSizePolicy.Ignored)
         preview_layout.addWidget(self.preview_label)
         preview_layout.addWidget(self.video_widget)
         layout.addWidget(self.preview_container)
@@ -107,6 +143,85 @@ class DetailPanel(QFrame):
         self.fit_combo.addItem("Estirar (stretch)", "stretch")
         layout.addWidget(QLabel("Ajuste:"))
         layout.addWidget(self.fit_combo)
+
+        # ---------------------------------------------- multifondo (imágenes)
+        self.slideshow_toggle = QPushButton("Activar multifondo")
+        self.slideshow_toggle.setCheckable(True)
+        self.slideshow_toggle.setProperty("chip", True)
+        self.slideshow_toggle.setToolTip(
+            "Pase de diapositivas: rota varias imágenes con fundido suave (KDE)")
+        self.slideshow_toggle.toggled.connect(self._on_slideshow_toggled)
+        layout.addWidget(self.slideshow_toggle)
+
+        self.slideshow_active_label = QLabel("")
+        self.slideshow_active_label.setObjectName("activeSlideshow")
+        self.slideshow_active_label.setWordWrap(True)
+        self.slideshow_active_label.setVisible(False)
+        layout.addWidget(self.slideshow_active_label)
+
+        self.slideshow_box = QWidget()
+        box = QVBoxLayout(self.slideshow_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(4)
+
+        self.slideshow_info = QLabel("")
+        self.slideshow_info.setObjectName("meta")
+        self.slideshow_info.setWordWrap(True)
+        box.addWidget(self.slideshow_info)
+
+        duration_row = QHBoxLayout()
+        duration_row.addWidget(QLabel("Duración de cada fondo:"))
+        self.slideshow_duration = QSpinBox()
+        self.slideshow_duration.setRange(1, 86_400)
+        self.slideshow_duration.setSuffix(" s")
+        self.slideshow_duration.setToolTip(
+            "Tiempo que se muestra cada imagen antes de pasar a la siguiente")
+        duration_row.addWidget(self.slideshow_duration)
+        box.addLayout(duration_row)
+
+        fade_row = QHBoxLayout()
+        fade_row.addWidget(QLabel("Fundido:"))
+        self.slideshow_fade = QSpinBox()
+        self.slideshow_fade.setRange(0, 10_000)
+        self.slideshow_fade.setSingleStep(100)
+        self.slideshow_fade.setSuffix(" ms")
+        self.slideshow_fade.setToolTip(
+            "Duración del fundido entre fondos (0 = cambio directo)")
+        fade_row.addWidget(self.slideshow_fade)
+        box.addLayout(fade_row)
+
+        start_row = QHBoxLayout()
+        self.slideshow_start_btn = QPushButton("Iniciar pase")
+        self.slideshow_start_btn.setObjectName("primary")
+        self.slideshow_start_btn.clicked.connect(self._on_slideshow_start)
+        self.slideshow_config_btn = QPushButton("Por fondo…")
+        self.slideshow_config_btn.setToolTip(
+            "Elegir una duración distinta para cada imagen")
+        self.slideshow_config_btn.clicked.connect(
+            self.slideshow_config_requested.emit)
+        start_row.addWidget(self.slideshow_start_btn, 1)
+        start_row.addWidget(self.slideshow_config_btn)
+        box.addLayout(start_row)
+
+        if self._desktop != "kde":
+            note = QLabel("En GNOME el cambio es directo (sin fundido).")
+            note.setObjectName("meta")
+            note.setWordWrap(True)
+            box.addWidget(note)
+
+        self.slideshow_box.setVisible(False)
+        layout.addWidget(self.slideshow_box)
+
+        # valores recordados de la última vez
+        saved = config_manager.load().get("slideshow") or {}
+        try:
+            self.slideshow_duration.setValue(
+                max(1, int(saved.get("default_duration", 30) or 30)))
+            self.slideshow_fade.setValue(
+                max(0, int(saved.get("fade_ms", 800) or 0)))
+        except (TypeError, ValueError):
+            self.slideshow_duration.setValue(30)
+            self.slideshow_fade.setValue(800)
 
         # botones
         buttons = QHBoxLayout()
@@ -176,6 +291,7 @@ class DetailPanel(QFrame):
             self.apply_btn.setText("Establecer como fondo")
 
         self._start_preview(item)
+        self._update_slideshow_visibility(item)
 
     def _show_empty(self) -> None:
         self.preview_label.setText("")
@@ -187,6 +303,71 @@ class DetailPanel(QFrame):
         self.hint_label.setText("")
         self.apply_btn.setEnabled(False)
         self.fav_btn.setChecked(False)
+        self._update_slideshow_visibility(None)
+        self.scroll.verticalScrollBar().setValue(0)
+
+    # ---------------------------------------------------------- multifondo
+    @staticmethod
+    def _is_static_image(item: Wallpaper | None) -> bool:
+        return bool(item and item.kind == TYPE_IMAGE and item.compatible)
+
+    def _update_slideshow_visibility(self, item: Wallpaper | None) -> None:
+        visible = self._is_static_image(item)
+        self.slideshow_toggle.setVisible(visible)
+        if not visible:
+            self.slideshow_box.setVisible(False)
+        else:
+            self.slideshow_box.setVisible(self.slideshow_toggle.isChecked())
+
+    def _on_slideshow_toggled(self, checked: bool) -> None:
+        self.slideshow_toggle.setText(
+            "Multifondo activado" if checked else "Activar multifondo")
+        self.slideshow_box.setVisible(
+            checked and self._is_static_image(self.item))
+        if checked:
+            # llevar las opciones de duración a la vista sin que el usuario
+            # tenga que desplazarse por el panel
+            QTimer.singleShot(
+                0, lambda: self.scroll.ensureWidgetVisible(
+                    self.slideshow_box, 0, 12))
+
+    def set_slideshow_selection(self, items: list[Wallpaper]) -> None:
+        """Actualiza la lista de fondos marcados para el pase."""
+        self._slideshow_items = list(items)
+        if items:
+            count = len(items)
+            names = ", ".join(i.title for i in items[:3])
+            if count > 3:
+                names += f" y {count - 3} más"
+            self.slideshow_info.setText(
+                f"{count} fondo{'s' if count != 1 else ''} en el pase: {names}\n"
+                "Ctrl+clic en la biblioteca para añadir o quitar.")
+        else:
+            self.slideshow_info.setText(
+                "Se usará el fondo seleccionado. Marca más imágenes con "
+                "Ctrl+clic en la biblioteca.")
+
+    def set_slideshow_defaults(self, duration: int, fade_ms: int) -> None:
+        """Refleja en el panel los valores usados por el último pase."""
+        self.slideshow_duration.setValue(max(1, int(duration)))
+        self.slideshow_fade.setValue(max(0, int(fade_ms)))
+
+    def set_slideshow_active(self, active: bool, count: int = 0) -> None:
+        # refleja en el interruptor si el pase está en marcha (aunque se
+        # haya iniciado desde el botón de la barra superior o el diálogo)
+        if self.slideshow_toggle.isChecked() != active:
+            self.slideshow_toggle.setChecked(active)
+        if active:
+            self.slideshow_active_label.setText(
+                f"● Pase de diapositivas activo: {count} "
+                f"fondo{'s' if count != 1 else ''}")
+            self.slideshow_active_label.setVisible(True)
+        else:
+            self.slideshow_active_label.setVisible(False)
+
+    def _on_slideshow_start(self) -> None:
+        self.slideshow_start_requested.emit(
+            self.slideshow_duration.value(), self.slideshow_fade.value())
 
     # ---------------------------------------------------------- previsualización
     def _start_preview(self, item: Wallpaper) -> None:
