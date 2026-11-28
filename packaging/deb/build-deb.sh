@@ -30,6 +30,10 @@ cp -r "$ROOT/tools" "$P/tools"
 cp -r "$ROOT/docs" "$P/docs"
 cp "$ROOT/README.md" "$ROOT/TASKS.md" "$P/" 2>/dev/null || true
 
+# no incluir cachés de Python en el paquete
+find "$P" -name '__pycache__' -type d -prune -exec rm -rf {} +
+find "$P" -name '*.pyc' -delete
+
 install -Dm755 "$ROOT/bin/wel" "$P/bin/wel"
 install -Dm755 "$ROOT/bin/wel-wallpaperd" "$STAGE/usr/lib/$APP/wel-wallpaperd"
 ln -sf "../share/$APP/bin/wel" "$STAGE/usr/bin/wel"

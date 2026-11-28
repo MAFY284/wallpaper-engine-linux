@@ -98,6 +98,25 @@ def snapshot() -> dict[str, dict]:
     return result
 
 
+def _screen_filter(screen: int | None) -> str:
+    """Expresión QML que selecciona las pantallas destino."""
+    return "true" if screen is None else f"i === {int(screen)}"
+
+
+def _bounce_to_neutral() -> None:
+    """Fuerza una recarga visual pasando por un plugin neutro (H13)."""
+    try:
+        _evaluate("""
+        var ds = desktops();
+        for (var i = 0; i < ds.length; i++) {
+            ds[i].wallpaperPlugin = "org.kde.color";
+        }
+        """)
+        time.sleep(0.15)
+    except dbus.DBusException as e:
+        log.warning("rebote de plugin falló: %s", e)
+
+
 def apply(path: str, fit: str = "crop", screen: int | None = None) -> bool:
     """Establece un archivo (vídeo/GIF/imagen) como fondo.
 
@@ -108,7 +127,6 @@ def apply(path: str, fit: str = "crop", screen: int | None = None) -> bool:
         raise FileNotFoundError(path)
     url = "file://" + path
     ext = os.path.splitext(path)[1].lower()
-    screen_filter = "true" if screen is None else f"i === {int(screen)}"
     target_plugin = "wel.video" if ext in PLUGIN_EXTS else "org.kde.image"
 
     # En Plasma 6.6 la recarga del MISMO plugin con nueva configuración es
@@ -116,16 +134,7 @@ def apply(path: str, fit: str = "crop", screen: int | None = None) -> bool:
     # "rebote" a un plugin neutro y se vuelve, forzando una recarga visual
     # segura (un parpadeo breve de color).
     if _uses_plugin(target_plugin):
-        try:
-            _evaluate("""
-            var ds = desktops();
-            for (var i = 0; i < ds.length; i++) {
-                ds[i].wallpaperPlugin = "org.kde.color";
-            }
-            """)
-            time.sleep(0.15)
-        except dbus.DBusException as e:
-            log.warning("rebote de plugin falló: %s", e)
+        _bounce_to_neutral()
 
     if target_plugin == "wel.video":
         script = """
@@ -137,8 +146,10 @@ def apply(path: str, fit: str = "crop", screen: int | None = None) -> bool:
             d.currentConfigGroup = ["Wallpaper", "wel.video", "General"];
             d.writeConfig("source", %s);
             d.writeConfig("fill", %s);
+            d.writeConfig("sources", "");
+            d.writeConfig("durations", "");
         }
-        """ % (screen_filter, json.dumps(url), json.dumps(fit))
+        """ % (_screen_filter(screen), json.dumps(url), json.dumps(fit))
     else:
         script = """
         var ds = desktops();
@@ -149,7 +160,7 @@ def apply(path: str, fit: str = "crop", screen: int | None = None) -> bool:
             d.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];
             d.writeConfig("Image", %s);
         }
-        """ % (screen_filter, json.dumps(url))
+        """ % (_screen_filter(screen), json.dumps(url))
 
     try:
         _evaluate(script)
@@ -157,6 +168,60 @@ def apply(path: str, fit: str = "crop", screen: int | None = None) -> bool:
         return True
     except dbus.DBusException as e:
         log.error("no se pudo aplicar el fondo: %s", e)
+        return False
+
+
+def apply_slideshow(paths: list[str], durations: list[int],
+                    fade_ms: int = 800, fit: str = "crop",
+                    screen: int | None = None) -> bool:
+    """Pase de diapositivas con fundido, dentro del plugin `wel.video`.
+
+    El plugin recibe la lista de imágenes y la duración de cada una y hace la
+    rotación (con fundido cruzado) por sí mismo, así que no hace falta ningún
+    temporizador externo. Las pantallas no seleccionadas no se tocan.
+    """
+    valid: list[str] = []
+    durs: list[int] = []
+    for i, raw in enumerate(paths):
+        path = os.path.abspath(raw)
+        if not os.path.isfile(path):
+            log.warning("pase de diapositivas: se omite un archivo inexistente: %s", path)
+            continue
+        try:
+            duration = max(1, int(durations[i]))
+        except (IndexError, TypeError, ValueError):
+            duration = 30
+        valid.append("file://" + path)
+        durs.append(duration)
+    if not valid:
+        raise FileNotFoundError("no hay imágenes válidas para el pase")
+
+    if _uses_plugin("wel.video"):
+        _bounce_to_neutral()
+
+    script = """
+    var ds = desktops();
+    for (var i = 0; i < ds.length; i++) {
+        if (!(%s)) continue;
+        var d = ds[i];
+        d.wallpaperPlugin = "wel.video";
+        d.currentConfigGroup = ["Wallpaper", "wel.video", "General"];
+        d.writeConfig("source", "");
+        d.writeConfig("sources", %s);
+        d.writeConfig("durations", %s);
+        d.writeConfig("fade", %d);
+        d.writeConfig("fill", %s);
+    }
+    """ % (_screen_filter(screen), json.dumps(json.dumps(valid)),
+           json.dumps(json.dumps(durs)), int(fade_ms), json.dumps(fit))
+
+    try:
+        _evaluate(script)
+        log.info("pase de diapositivas aplicado: %d fondos, fundido %d ms",
+                 len(valid), fade_ms)
+        return True
+    except dbus.DBusException as e:
+        log.error("no se pudo aplicar el pase de diapositivas: %s", e)
         return False
 
 
@@ -178,6 +243,12 @@ def restore(state: dict[str, dict] | None = None) -> None:
     for cid, entry in state.items():
         plugin = entry.get("plugin", "org.kde.image")
         keys = dict(entry.get("keys") or {})
+        # Si el fondo original era del plugin propio (vídeo), hay que apagar
+        # explícitamente un posible pase de diapositivas anterior; si el
+        # snapshot ya traía esas claves, se conservan.
+        if plugin == "wel.video":
+            keys.setdefault("sources", "")
+            keys.setdefault("durations", "")
         # Si el estado original no tenía claves (fondo por defecto del tema),
         # escribir Image="" fuerza al plugin nativo a volver a la imagen
         # por defecto y provoca la recarga visual.

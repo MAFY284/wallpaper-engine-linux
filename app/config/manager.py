@@ -16,6 +16,12 @@ DEFAULTS = {
     "max_fps": 0,             # 0 = sin límite (QtMultimedia no expone límite)
     "mute": True,
     "we_workshop_path": "",   # carpeta Workshop de WE encontrada por el buscador
+    # pase de diapositivas de fondos estáticos
+    "slideshow": {
+        "items": [],          # [{"path": "...", "title": "...", "duration": 30}]
+        "fade_ms": 800,       # fundido entre fondos (solo KDE Plasma)
+        "default_duration": 30,
+    },
 }
 
 

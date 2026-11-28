@@ -100,6 +100,7 @@ class WallpaperCard(QFrame):
     preview_requested = Signal(object)
     selected = Signal(object)
     favorite_toggled = Signal(object)
+    mark_toggled = Signal(object)     # Ctrl+clic: añadir/quitar del pase
 
     CARD_WIDTH = 232
 
@@ -107,6 +108,7 @@ class WallpaperCard(QFrame):
         super().__init__(parent)
         self.item = item
         self._favorite = is_favorite
+        self._marked = False
         self.setFixedWidth(self.CARD_WIDTH)
         self.setObjectName("card")
         self.setCursor(Qt.PointingHandCursor)
@@ -166,6 +168,23 @@ class WallpaperCard(QFrame):
 
         self._star_rect_hint = self.star
 
+        # marca de selección para el pase de diapositivas (Ctrl+clic)
+        self.mark_badge = QLabel("✓", self)
+        self.mark_badge.setObjectName("markBadge")
+        self.mark_badge.setAlignment(Qt.AlignCenter)
+        self.mark_badge.setFixedSize(22, 22)
+        self.mark_badge.move(self.CARD_WIDTH - 30, 14)
+        self.mark_badge.setToolTip("Marcado para el pase de diapositivas")
+        self.mark_badge.hide()
+
+    def set_marked(self, marked: bool) -> None:
+        self._marked = marked
+        self.mark_badge.setVisible(marked)
+        self.setProperty("marked", marked)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+
     def set_favorite(self, is_fav: bool) -> None:
         self._favorite = is_fav
         self.star.setText("★" if is_fav else "☆")
@@ -196,6 +215,7 @@ class WallpaperCard(QFrame):
             parts.append(self.item.description[:400])
         parts.append(f"{self.item.type_label} · {self.item.resolution or '?'} · "
                      f"{self.item.source_label}")
+        parts.append("Ctrl+clic: añadir al pase de diapositivas")
         return "\n".join(parts)
 
     # ---------------------------------------------------------- eventos
@@ -208,6 +228,10 @@ class WallpaperCard(QFrame):
 
     def mousePressEvent(self, event) -> None:  # noqa: N802
         if event.button() == Qt.LeftButton:
+            # Ctrl+clic: marcar/desmarcar para el pase de diapositivas
+            if event.modifiers() & Qt.ControlModifier:
+                self.mark_toggled.emit(self.item)
+                return
             pos = event.position()
             # botón ▶ (esquina inferior derecha)
             if pos.x() > self.width() - 36 and pos.y() > self.height() - 28:

@@ -23,6 +23,31 @@ originales**.
 - **☆** marca favoritos; la barra superior filtra por categorías
   (Wallpaper Engine, Wallhaven, estáticos, animados, favoritos, recientes).
 
+## Pase de diapositivas (fondos estáticos)
+
+Puedes rotar automáticamente varias imágenes con un fundido suave:
+
+1. **Ctrl+clic** en las imágenes de la biblioteca para marcarlas (aparece un
+   ✓ azul), o pulsa «Pase de diapositivas…» en la barra superior.
+2. En el diálogo:
+   - «Añadir de la biblioteca…» o «Añadir archivos…» para elegir los fondos.
+   - Ajusta la **duración de cada fondo** en su fila (o usa «Aplicar a todos»).
+   - Ajusta el **fundido** en milisegundos (0 = cambio directo).
+   - «Subir»/«Bajar» cambian el orden del ciclo.
+3. Pulsa «Iniciar pase de diapositivas».
+
+Notas:
+
+- En **KDE Plasma** el fundido cruzado lo hace el plugin propio detrás de los
+  iconos del escritorio, así que el cambio es suave y no depende de la ventana.
+- En **GNOME**, `gsettings` no permite transiciones: el cambio entre imágenes
+  es directo (limitación documentada).
+- El pase se mantiene mientras la aplicación está abierta. Al pulsar
+  «Restaurar fondo original» o cerrar la aplicación se detiene y se restaura el
+  fondo que tenías antes.
+- La última configuración (fondos, duraciones y fundido) se recuerda para la
+  próxima vez.
+
 ## Mientras la aplicación está abierta
 
 - Puedes cambiar de fondo libremente; el cambio es inmediato.
@@ -49,7 +74,7 @@ siguiente arranque** de la aplicación.
 |---|---|
 | Vídeos MP4/WebM/MKV/MOV | ✅ Reproducción en bucle, audio silenciado, hw-accel |
 | GIF | ✅ Animación en bucle |
-| Imágenes (JPG/PNG/WebP/AVIF) | ✅ Fondo real de Plasma (plugin nativo) |
+| Imágenes (JPG/PNG/WebP/AVIF) | ✅ Fondo real de Plasma y pase de diapositivas con fundido (KDE) |
 | Páginas web (HTML5) | ✅ Renderizadas con WebEngine (sin interacción de ratón) |
 | Escenas de Wallpaper Engine (`scene.pkg`) | ❌ Formato propietario, no reproducible. Se ofrece usar su vista previa como fondo degradado |
 
@@ -71,6 +96,7 @@ La configuración se guarda en `~/.config/wallpaper-engine-linux/`.
 
 - **GNOME Wayland** no permite fondos animados externos (limitación de Mutter);
   la aplicación usa fondos estáticos reales (gsettings) y lo indica al usuario.
+  Tampoco permite fundidos en el pase de diapositivas: el cambio es directo.
 - **Escenas** de Wallpaper Engine: formato propietario (ver tabla).
 - Los fondos web no reciben interacción del ratón.
 - X11 y compositores wlroots (Hyprland/Sway) usan el daemon `wel-wallpaperd`

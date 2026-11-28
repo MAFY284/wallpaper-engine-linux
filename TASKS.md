@@ -13,6 +13,8 @@ Registro vivo del proyecto. Actualizar en cada fase.
 | F5 Interfaz completa | ✅ Completada | Categorías, búsqueda, favoritos, panel de detalles con previsualización, configuración, selector de pantalla |
 | F6 Integración Ubuntu | ✅ Completada | `.desktop` + icono SVG + `tools/install.sh`/`uninstall.sh`; verificado desde el menú de aplicaciones |
 | F7 Pruebas y optimización | ✅ Completada | Recuperación de crashes verificada; sin procesos huérfanos; 1,3 % CPU en vídeo 1080p; 3/3 vídeos secuenciales; publicado en GitHub v1.0.0 |
+| F8 Autobuscador y versiones por distro | ✅ Completada | v1.1.0: buscador profundo de `workshop/content/431960` con confirmación; `.deb`, `PKGBUILD` y `install.sh` con detección de distro |
+| F9 Pase de diapositivas | ✅ Completada | v1.2.0: selección de 1..N imágenes, duración por fondo y fundido cruzado en el plugin de Plasma; en GNOME rotación por temporizador (sin transición) |
 
 ## Decisiones técnicas
 
@@ -29,6 +31,7 @@ Registro vivo del proyecto. Actualizar en cada fase.
 | D9 | 2026-11-24 | El daemon layer-shell C se mantiene como backend portátil (Hyprland/Sway/X11) | Funciona y está verificado; documentado como alternativa para otros compositores |
 | D10 | 2026-11-24 | Control de Plasma vía `evaluateScript` (escribe config) + lectura de estado vía análisis del archivo de configuración | En Plasma 6.6 evaluateScript ejecuta pero no devuelve valores |
 | D11 | 2026-11-24 | Restaurar con `Image=""` cuando el estado original no tenía claves | Fuerza al plugin nativo a volver al fondo por defecto y provoca la recarga visual (bug verificado: sin escritura no hay recarga) |
+| D12 | 2026-11-28 | Pase de diapositivas dentro del plugin `wel.video` (`sources`/`durations`/`fade`), no con un temporizador externo | El fundido cruzado ocurre en el escritorio, detrás de los iconos, y sigue funcionando aunque la ventana esté minimizada; en GNOME (sin transiciones) se usa un QTimer como respaldo |
 
 ## Errores y hallazgos
 
@@ -49,6 +52,7 @@ Registro vivo del proyecto. Actualizar en cada fase.
 | H13 | 2026-11-24 | La recarga del MISMO plugin con nueva configuración es intermitente en Plasma 6.6 (a veces no recarga visualmente) | Rebote de plugin (`org.kde.color` → destino) en cada apply para recarga determinista |
 | H14 | 2026-11-24 | **Crash de la app durante el escaneo** (murió a mitad del escaneo de fondos a medio descargar): los `log.warning` del hilo de escaneo escribían en el widget de log desde otro hilo → abort de Qt | Escáner movido a un proceso independiente + LogHandler con señales de Qt (thread-safe) + previsualización con comprobación ffprobe |
 | H15 | 2026-11-24 | **Fondo de Steam que no aparecía**: el `project.json` de una re-subida trae `workshopid` del proyecto original (≠ nombre de la carpeta) → colisión de IDs y un fondo desaparecía | El ID de Workshop se toma del nombre de la carpeta (autoritativo en Steam), no del campo del JSON |
+| H16 | 2026-11-28 | En QML, lanzar el fundido nada más asignar `Image.source` puede animar una capa aún vacía (imagen grande/caché fría) | El fundido espera a `Image.Ready` y un temporizador guardián fuerza el cambio si la imagen falla o tarda |
 
 ## Tareas pendientes / próximas
 
@@ -56,6 +60,7 @@ Registro vivo del proyecto. Actualizar en cada fase.
 - [x] F2.2 Daemon C mínimo: capa layer-shell + libmpv (imagen y vídeo)
 - [x] F2.3 GUI con arranque/parada y aplicación de fondos
 - [x] F2.4 Verificación en KDE Wayland real + restauración del fondo
+- [x] Pase de diapositivas: selección múltiple (Ctrl+clic), duración por fondo, fundido en Plasma y rotación en GNOME
 - [ ] Opcional: backend X11 del daemon (otros WMs)
 - [ ] Opcional: pausa en vivo del vídeo (IPC al plugin de Plasma)
 - [ ] Opcional: soporte HDR y audio del fondo

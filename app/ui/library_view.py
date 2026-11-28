@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.library import indexer
-from app.library.models import Wallpaper
+from app.library.models import TYPE_IMAGE, Wallpaper
 from app.library.userdata import UserData
 from app.ui.cards import FlowLayout, WallpaperCard
 from app.ui.categories import CategoryBar, matches_category
@@ -44,12 +44,15 @@ class LibraryView(QWidget):
     selected = Signal(object)             # clic en una tarjeta
     favorite_toggled = Signal(object)     # estrella pulsada
     scan_output = Signal(str)             # salida del escáner (para el registro)
+    marked_changed = Signal(list)         # fondos marcados para el pase
+    notice = Signal(str)                  # aviso breve para la barra de estado
 
     def __init__(self, userdata: UserData | None = None, parent=None) -> None:
         super().__init__(parent)
         self.userdata = userdata or UserData()
         self.items: list[Wallpaper] = []
         self.cards: dict[str, WallpaperCard] = {}
+        self.marked: list[str] = []      # ids marcados para el pase
         self._category = "all"
         self._proc: QProcess | None = None
         self._build_ui()
@@ -160,6 +163,11 @@ class LibraryView(QWidget):
 
         if items:
             self.items = items
+            known = {item.id for item in items}
+            pruned = [item_id for item_id in self.marked if item_id in known]
+            if pruned != self.marked:
+                self.marked = pruned
+                self.marked_changed.emit(self.marked_items())
             self._rebuild()
             compatible = sum(1 for i in items if i.compatible)
             self.status_label.setText(
@@ -201,10 +209,12 @@ class LibraryView(QWidget):
             if not matches_category(wallpaper, self._category, favorites, recents):
                 continue
             card = WallpaperCard(wallpaper, is_favorite=wallpaper.id in favorites)
+            card.set_marked(wallpaper.id in self.marked)
             card.apply_requested.connect(self.apply_requested)
             card.preview_requested.connect(self.preview_requested)
             card.selected.connect(self.selected)
             card.favorite_toggled.connect(self.favorite_toggled)
+            card.mark_toggled.connect(self._on_mark_toggled)
             self.cards[wallpaper.id] = card
             self.grid.addWidget(card)
         self.grid_host.updateGeometry()
@@ -228,3 +238,31 @@ class LibraryView(QWidget):
             card.set_favorite(item_id in favorites)
         if self._category in ("favorites",):
             self._rebuild()
+
+    # ---------------------------------------------------------- selección
+    def _on_mark_toggled(self, item: Wallpaper) -> None:
+        """Ctrl+clic en una tarjeta: añadir/quitar del pase de diapositivas."""
+        if item.kind != TYPE_IMAGE or not item.compatible:
+            self.notice.emit(
+                "Solo las imágenes estáticas pueden formar parte del pase de "
+                "diapositivas")
+            return
+        if item.id in self.marked:
+            self.marked.remove(item.id)
+        else:
+            self.marked.append(item.id)
+        card = self.cards.get(item.id)
+        if card:
+            card.set_marked(item.id in self.marked)
+        self.marked_changed.emit(self.marked_items())
+
+    def marked_items(self) -> list[Wallpaper]:
+        """Fondos marcados, en el orden en que se marcaron."""
+        by_id = {item.id: item for item in self.items}
+        return [by_id[item_id] for item_id in self.marked if item_id in by_id]
+
+    def clear_marks(self) -> None:
+        self.marked = []
+        for card in self.cards.values():
+            card.set_marked(False)
+        self.marked_changed.emit([])

@@ -30,19 +30,21 @@ from PySide6.QtWidgets import (
 
 from app.config import manager as config_manager
 from app.desktop import environment, gnome, kde
+from app.desktop.slideshow import SlideshowController
 from app.importers import steam
-from app.library.models import TYPE_SCENE, Wallpaper
+from app.library.models import TYPE_IMAGE, TYPE_SCENE, Wallpaper
 from app.library.userdata import UserData
 from app.monitors import outputs
 from app.ui.detail_panel import DetailPanel
 from app.ui.folder_finder import WEFolderFinder
 from app.ui.library_view import LibraryView
 from app.ui.settings_dialog import SettingsDialog
+from app.ui.slideshow_dialog import SlideshowDialog
 
 log = logging.getLogger("wel")
 
 APP_NAME = "Wallpaper Engine Linux"
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 
 class LogHandler(QObject, logging.Handler):
@@ -74,6 +76,10 @@ class MainWindow(QMainWindow):
         self.original_state: dict = {}
         self.current: Wallpaper | None = None
         self._build_ui()
+        self.slideshow = SlideshowController(self.env, self)
+        self.slideshow.tick.connect(self._on_slideshow_tick)
+        self.slideshow.failed.connect(
+            lambda message: self.statusBar().showMessage(message, 7000))
         self._capture_original_state()
         self._update_status()
 
@@ -100,6 +106,8 @@ class MainWindow(QMainWindow):
         self.add_file_btn.clicked.connect(self._open_file)
         self.add_folder_btn = QPushButton("Añadir carpeta…")
         self.add_folder_btn.clicked.connect(self._add_folder)
+        self.slideshow_btn = QPushButton("Pase de diapositivas…")
+        self.slideshow_btn.clicked.connect(self._open_slideshow)
         self.refresh_btn = QPushButton("Actualizar biblioteca")
         self.refresh_btn.clicked.connect(self.library_refresh)
         self.settings_btn = QPushButton("Configuración")
@@ -107,6 +115,7 @@ class MainWindow(QMainWindow):
         header.addWidget(self.restore_btn)
         header.addWidget(self.add_file_btn)
         header.addWidget(self.add_folder_btn)
+        header.addWidget(self.slideshow_btn)
         header.addWidget(self.refresh_btn)
         header.addWidget(self.settings_btn)
         layout.addLayout(header)
@@ -119,6 +128,9 @@ class MainWindow(QMainWindow):
         self.library.preview_requested.connect(self._on_preview_requested)
         self.library.selected.connect(self._on_selected)
         self.library.favorite_toggled.connect(self._on_favorite_toggled)
+        self.library.marked_changed.connect(self._on_marked_changed)
+        self.library.notice.connect(
+            lambda message: self.statusBar().showMessage(message, 6000))
         self.library.scan_output.connect(
             lambda text: self.log_view.appendPlainText(text))
         content.addWidget(self.library, 1)
@@ -148,7 +160,12 @@ class MainWindow(QMainWindow):
 
     def _update_status(self) -> None:
         anim, via = environment.supports_animated(self.env)
-        current = f" · fondo activo: {self.current.title}" if self.current else ""
+        if self.slideshow.active:
+            current = (f" · pase de diapositivas: {self.slideshow.count} fondos")
+        elif self.current:
+            current = f" · fondo activo: {self.current.title}"
+        else:
+            current = ""
         self.statusBar().showMessage(
             f"{self.env['desktop_name']} ({self.env['session_type']}) · "
             f"animados: {'sí' if anim else 'no'}{current}", 0)
@@ -173,6 +190,9 @@ class MainWindow(QMainWindow):
             self._on_preview_requested(item)
             return
         fit = fit or "crop"
+        if self.slideshow.active:
+            self.slideshow.clear()
+            self._update_status()
         try:
             if self.env["desktop"] == "kde":
                 kde.save_pending_state(self.original_state)
@@ -220,6 +240,7 @@ class MainWindow(QMainWindow):
                 f"«{item.title}» no es compatible con este entorno", 6000)
 
     def _restore(self) -> None:
+        self.slideshow.clear()
         if self.env["desktop"] == "kde":
             kde.restore(self.original_state)
         elif self.env["desktop"] == "gnome":
@@ -251,6 +272,77 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             f"Carpeta añadida: {path} — actualizando biblioteca…", 4000)
         self.library.refresh()
+
+    # ---------------------------------------------------------- pase de diapositivas
+    def _on_marked_changed(self, items: list) -> None:
+        count = len(items)
+        if count:
+            self.statusBar().showMessage(
+                f"{count} fondo{'s' if count != 1 else ''} marcado"
+                f"{'s' if count != 1 else ''} para el pase de diapositivas "
+                "(Ctrl+clic para quitar)", 6000)
+        else:
+            self.statusBar().showMessage("Selección del pase vacía", 3000)
+
+    def _open_slideshow(self) -> None:
+        """Abre el diálogo del pase de diapositivas."""
+        images = [w for w in self.library.items
+                  if w.kind == TYPE_IMAGE and w.compatible]
+        if not images:
+            QMessageBox.information(
+                self, "Pase de diapositivas",
+                "No hay imágenes estáticas en la biblioteca.\n\n"
+                "Añade una carpeta con imágenes o usa «Abrir archivo…».")
+            return
+
+        marked = self.library.marked_items()
+        if marked:
+            preselected = marked
+        elif self.current and self.current.kind == TYPE_IMAGE:
+            preselected = [self.current]
+        else:
+            # recuperar el último pase guardado, si sus archivos siguen ahí
+            saved = (config_manager.load().get("slideshow") or {}).get("items") or []
+            by_path = {w.path: w for w in images}
+            preselected = [by_path[e["path"]] for e in saved
+                           if e.get("path") in by_path]
+
+        dialog = SlideshowDialog(
+            images, preselected, config_manager.load(),
+            desktop=self.env["desktop"], parent=self)
+        if dialog.exec():
+            self._start_slideshow(dialog.values())
+
+    def _start_slideshow(self, config: dict) -> None:
+        entries = config.get("items") or []
+        if not entries:
+            return
+        if self.env["desktop"] == "kde":
+            kde.save_pending_state(self.original_state)
+
+        fit = self.details.fit_combo.currentData() or "crop"
+        screen = self.details.screen_combo.currentData()
+        ok = self.slideshow.start(
+            entries, fade_ms=config.get("fade_ms", 800),
+            fit=fit, screen=screen)
+        if not ok:
+            self.statusBar().showMessage(
+                "No se pudo iniciar el pase de diapositivas (ver registro)", 7000)
+            return
+
+        config_manager.set_value("slideshow", config)
+        self.current = None
+        self._update_status()
+        message = f"Pase de diapositivas: {len(entries)} fondos"
+        if self.env["desktop"] != "kde" and config.get("fade_ms", 0) > 0:
+            message += " (en GNOME el cambio es directo)"
+        self.statusBar().showMessage(
+            message + " — cierra la aplicación para restaurar el original", 8000)
+
+    def _on_slideshow_tick(self, index: int, path: str) -> None:
+        self._update_status()
+        title = self.slideshow.current_title or os.path.basename(path)
+        self.statusBar().showMessage(f"Pase de diapositivas: {title}", 2500)
 
     # ---------------------------------------------------------- buscador WE
     def _we_folder_known(self) -> bool:
@@ -410,6 +502,17 @@ QFrame#card {
 QFrame#card:hover {
     border-color: #4da3ff;
 }
+QFrame#card[marked="true"] {
+    border: 2px solid #4da3ff;
+    background-color: #16243a;
+}
+QLabel#markBadge {
+    background-color: #1f6feb;
+    color: #ffffff;
+    border-radius: 11px;
+    font-size: 13px;
+    font-weight: bold;
+}
 QLabel#applyIcon {
     color: #4da3ff;
     font-size: 14px;
@@ -428,6 +531,42 @@ QLineEdit {
 }
 QLineEdit:focus {
     border-color: #4da3ff;
+}
+QSpinBox, QComboBox {
+    background-color: #161c24;
+    border: 1px solid #2a323c;
+    border-radius: 6px;
+    padding: 4px 6px;
+}
+QSpinBox:focus, QComboBox:focus {
+    border-color: #4da3ff;
+}
+QTableWidget {
+    background-color: #10161d;
+    alternate-background-color: #141b23;
+    gridline-color: #232d38;
+    border: 1px solid #232d38;
+    border-radius: 6px;
+}
+QHeaderView::section {
+    background-color: #161c24;
+    color: #9aa4ae;
+    border: none;
+    border-bottom: 1px solid #232d38;
+    padding: 6px;
+}
+QTableWidget::item:selected {
+    background-color: #1f6feb;
+    color: #ffffff;
+}
+QListWidget {
+    background-color: #10161d;
+    border: 1px solid #232d38;
+    border-radius: 6px;
+}
+QListWidget::item:selected {
+    background-color: #1f6feb;
+    color: #ffffff;
 }
 QPushButton {
     background-color: #232b34;

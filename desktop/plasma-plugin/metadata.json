@@ -7,8 +7,8 @@
             }
         ],
         "Category": "",
-        "Description": "Fondo de vídeo/GIF para Wallpaper Engine Linux",
-        "Description[es]": "Fondo de vídeo/GIF para Wallpaper Engine Linux",
+        "Description": "Fondo de vídeo/GIF y pase de diapositivas para Wallpaper Engine Linux",
+        "Description[es]": "Fondo de vídeo/GIF y pase de diapositivas para Wallpaper Engine Linux",
         "Icon": "video-wallpaper",
         "Id": "wel.video",
         "License": "MIT",

@@ -12,7 +12,7 @@ Descarga `wallpaper-engine-linux_<versión>_amd64.deb` de la página de
 [Releases](https://github.com/MAFY284/wallpaper-engine-linux/releases) y:
 
 ```bash
-sudo apt install ./wallpaper-engine-linux_1.1.0_amd64.deb
+sudo apt install ./wallpaper-engine-linux_1.2.0_amd64.deb
 ```
 
 El paquete instala las dependencias automáticamente (PySide6, ffmpeg, libmpv),
